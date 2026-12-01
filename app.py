@@ -22,10 +22,15 @@ from pypresence import Presence
 
 from games_list import GAMES
 
+try:  # optional: pretty letter icons + tray icon
+    from PIL import Image, ImageDraw, ImageFont
+    PIL_OK = True
+except Exception:  # pragma: no cover
+    PIL_OK = False
+
 try:  # optional: system tray
     import pystray
-    from PIL import Image, ImageDraw, ImageFont
-    TRAY_OK = True
+    TRAY_OK = PIL_OK
 except Exception:  # pragma: no cover
     TRAY_OK = False
 
@@ -42,6 +47,8 @@ BG = "#1E1F22"
 PANEL = "#2B2D31"
 INPUT = "#1E1F22"
 ITEM_HOVER = "#35373C"
+CHIP_HOVER = "#404249"
+CARD_BORDER = "#3F4147"
 BLURPLE = "#5865F2"
 BLURPLE_H = "#4752C4"
 GREEN = "#23A55A"
@@ -50,6 +57,7 @@ RED = "#DA373C"
 RED_H = "#B82C30"
 YELLOW = "#F0B232"
 TEXT = "#F2F3F5"
+SUBTEXT = "#DBDEE1"
 MUTED = "#B5BAC1"
 DIM = "#80848E"
 FONT = "Segoe UI"
@@ -92,6 +100,32 @@ def fmt_elapsed(sec):
 def clean_text(s):
     s = s.strip()[:128]
     return s + " " if len(s) == 1 else s  # Discord rejects 1-char strings
+
+
+def letter_image(letter, color, size):
+    """Rounded colored square with a letter, as a CTkImage (drawn 4x for smooth edges)."""
+    scale = 4
+    s = size * scale
+    img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle((0, 0, s - 1, s - 1), radius=int(s * 0.26), fill=color)
+    font = None
+    for f in ("segoeuib.ttf", "seguisb.ttf", "arialbd.ttf"):
+        try:
+            font = ImageFont.truetype(f, int(s * 0.52))
+            break
+        except OSError:
+            continue
+    if font is None:
+        try:
+            font = ImageFont.load_default(size=int(s * 0.52))
+        except TypeError:
+            font = None
+    try:
+        d.text((s / 2, s / 2), letter, fill="white", font=font, anchor="mm")
+    except ValueError:
+        d.text((s // 3, s // 4), letter, fill="white", font=font)
+    return ctk.CTkImage(light_image=img, dark_image=img, size=(size, size))
 
 
 def explain(exc):
@@ -226,8 +260,8 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title("Bluff")
-        self.geometry("940x640")
-        self.minsize(840, 580)
+        self.geometry("980x700")
+        self.minsize(900, 660)
         self.configure(fg_color=BG)
 
         self.settings = load_json(SETTINGS_FILE, {})
@@ -241,13 +275,17 @@ class App(ctk.CTk):
         self.tray = None
         self.selected = self.settings.get("game")
         self.buttons = {}
+        self.shown = []
         self._timers = {}
+        self._icons = {}
+        self.adv_open = False
 
         self._build_ui()
         self.rebuild_list()
         self.update_preview()
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         self.bind("<Unmap>", self._on_unmap)
+        self.bind("<Control-f>", lambda _e: self.search_entry.focus_set())
         self.after(200, self._poll)
         self.after(1000, self._tick)
         if self.resolver.empty:
@@ -290,109 +328,29 @@ class App(ctk.CTk):
                 self.q.put(("ids_fail", "Couldn't download game IDs (offline?). Using cached / games.json IDs."))
         threading.Thread(target=job, daemon=True).start()
 
-    # -- UI -----------------------------------------------------------------
-    def _build_ui(self):
-        self.grid_columnconfigure(0, weight=0)
-        self.grid_columnconfigure(1, weight=1)
-        self.grid_rowconfigure(0, weight=1)
-
-        # LEFT
-        left = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=16, width=350)
-        left.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=16)
-        left.grid_propagate(False)
-        left.grid_columnconfigure(0, weight=1)
-        left.grid_rowconfigure(2, weight=1)
-
-        ctk.CTkLabel(left, text="Choose a game", font=(FONT, 20, "bold"), text_color=TEXT
-                     ).grid(row=0, column=0, sticky="w", padx=18, pady=(16, 8))
-        self.var_search = ctk.StringVar()
-        ctk.CTkEntry(left, textvariable=self.var_search, placeholder_text="Search games...",
-                     height=38, corner_radius=10, fg_color=INPUT, border_width=0, font=(FONT, 13)
-                     ).grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
-        self.var_search.trace_add("write", lambda *_: self._debounce("search", 180, self.rebuild_list))
-
-        self.list = ctk.CTkScrollableFrame(left, fg_color="transparent")
-        self.list.grid(row=2, column=0, sticky="nsew", padx=6)
-
-        self.footer = ctk.CTkLabel(left, text="", font=(FONT, 11), text_color=DIM)
-        self.footer.grid(row=3, column=0, sticky="w", padx=18, pady=(6, 2))
-
-        btns = ctk.CTkFrame(left, fg_color="transparent")
-        btns.grid(row=4, column=0, sticky="ew", padx=14, pady=(2, 14))
-        btns.grid_columnconfigure((0, 1), weight=1)
-        ctk.CTkButton(btns, text="+ Add game", height=32, corner_radius=8, fg_color=ITEM_HOVER,
-                      hover_color="#404249", command=self.add_game).grid(row=0, column=0, sticky="ew", padx=(0, 4))
-        ctk.CTkButton(btns, text="Refresh IDs", height=32, corner_radius=8, fg_color=ITEM_HOVER,
-                      hover_color="#404249", command=self._manual_refresh).grid(row=0, column=1, sticky="ew", padx=(4, 0))
-
-        # RIGHT
-        right = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=16)
-        right.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=16)
-
-        ctk.CTkLabel(right, text="Preview", font=(FONT, 20, "bold"), text_color=TEXT
-                     ).pack(anchor="w", padx=20, pady=(16, 8))
-
-        card = ctk.CTkFrame(right, fg_color=BG, corner_radius=14)
-        card.pack(fill="x", padx=20, pady=(0, 10))
-        ctk.CTkLabel(card, text="PLAYING A GAME", font=(FONT, 11, "bold"), text_color=MUTED
-                     ).pack(anchor="w", padx=16, pady=(14, 8))
-        row = ctk.CTkFrame(card, fg_color="transparent")
-        row.pack(fill="x", padx=16, pady=(0, 14))
-        self.icon = ctk.CTkLabel(row, text="?", width=74, height=74, corner_radius=14, fg_color=BLURPLE,
-                                 font=(FONT, 32, "bold"), text_color="white")
-        self.icon.pack(side="left")
-        info = ctk.CTkFrame(row, fg_color="transparent")
-        info.pack(side="left", padx=14, fill="x", expand=True)
-        self.p_name = ctk.CTkLabel(info, text="", font=(FONT, 16, "bold"), text_color=TEXT,
-                                   anchor="w", justify="left", wraplength=330)
-        self.p_name.pack(anchor="w")
-        self.p_details = ctk.CTkLabel(info, text="", font=(FONT, 12), text_color="#DBDEE1",
-                                      anchor="w", justify="left", wraplength=330)
-        self.p_details.pack(anchor="w")
-        self.p_state = ctk.CTkLabel(info, text="", font=(FONT, 12), text_color=MUTED,
-                                    anchor="w", justify="left", wraplength=330)
-        self.p_state.pack(anchor="w")
-        self.p_time = ctk.CTkLabel(info, text="", font=(FONT, 12), text_color=GREEN, anchor="w")
-        self.p_time.pack(anchor="w")
-
-        s = self.settings
-        self.var_details = ctk.StringVar(value=s.get("details", ""))
-        self.var_state = ctk.StringVar(value=s.get("state", ""))
-        self.var_minutes = ctk.StringVar(value=str(s.get("minutes", "0")))
-        self.var_appid = ctk.StringVar(value=s.get("app_id", ""))
-        self.var_tray = ctk.BooleanVar(value=bool(s.get("tray", False)) and TRAY_OK)
-
-        self._field(right, "Details (optional)", self.var_details, "e.g. Ranked match")
-        self._field(right, "State (optional)", self.var_state, "e.g. In a lobby")
-        self._field(right, "Played for (minutes)", self.var_minutes, "0")
-        self._field(right, "Custom Application ID (optional)", self.var_appid,
-                    "Paste your own Discord application ID")
-
-        for v in (self.var_details, self.var_state, self.var_minutes, self.var_appid):
-            v.trace_add("write", lambda *_: self._on_field_change())
-
-        self.btn = ctk.CTkButton(right, text="Start status", height=52, corner_radius=12,
-                                 font=(FONT, 16, "bold"), fg_color=GREEN, hover_color=GREEN_H,
-                                 command=self.toggle)
-        self.btn.pack(fill="x", padx=20, pady=(18, 6))
-        self.status = ctk.CTkLabel(right, text="Idle", font=(FONT, 12), text_color=MUTED,
-                                   wraplength=480, justify="left")
-        self.status.pack(anchor="w", padx=22)
-
-        tray_cb = ctk.CTkCheckBox(right, text="Minimize to system tray", variable=self.var_tray,
-                                  fg_color=BLURPLE, hover_color=BLURPLE_H, font=(FONT, 12),
-                                  text_color=MUTED, command=self._schedule_save)
-        tray_cb.pack(anchor="w", padx=22, pady=(14, 0))
-        if not TRAY_OK:
-            tray_cb.configure(state="disabled", text="Minimize to system tray (install pystray + Pillow)")
+    # -- widgets helpers ----------------------------------------------------
+    def _entry(self, parent, var, placeholder, **kw):
+        e = ctk.CTkEntry(parent, textvariable=var, placeholder_text=placeholder, height=40,
+                         corner_radius=10, fg_color=INPUT, border_width=1, border_color=INPUT,
+                         text_color=TEXT, placeholder_text_color=DIM, font=(FONT, 13), **kw)
+        e.bind("<FocusIn>", lambda _e: e.configure(border_color=BLURPLE), add="+")
+        e.bind("<FocusOut>", lambda _e: e.configure(border_color=INPUT), add="+")
+        return e
 
     @staticmethod
-    def _field(parent, label, var, placeholder):
-        ctk.CTkLabel(parent, text=label, font=(FONT, 12, "bold"), text_color=MUTED
-                     ).pack(anchor="w", padx=22, pady=(8, 3))
-        ctk.CTkEntry(parent, textvariable=var, placeholder_text=placeholder, height=38,
-                     corner_radius=10, fg_color=INPUT, border_width=0, font=(FONT, 13)
-                     ).pack(fill="x", padx=20)
+    def _caption(parent, text):
+        return ctk.CTkLabel(parent, text=text, font=(FONT, 11, "bold"), text_color=MUTED, anchor="w")
+
+    def get_icon(self, name, size):
+        if not PIL_OK:
+            return None
+        key = (name, size)
+        if key not in self._icons:
+            if name:
+                self._icons[key] = letter_image(name[0].upper(), color_for(name), size)
+            else:
+                self._icons[key] = letter_image("?", BLURPLE, size)
+        return self._icons[key]
 
     def _debounce(self, key, ms, fn):
         if key in self._timers:
@@ -402,7 +360,180 @@ class App(ctk.CTk):
                 pass
         self._timers[key] = self.after(ms, fn)
 
-    # -- list ---------------------------------------------------------------
+    # -- UI -----------------------------------------------------------------
+    def _build_ui(self):
+        self.grid_columnconfigure(0, weight=0)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self._build_left()
+        self._build_right()
+
+    def _build_left(self):
+        left = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=16, width=360)
+        left.grid(row=0, column=0, sticky="nsew", padx=(16, 8), pady=16)
+        left.grid_propagate(False)
+        left.grid_columnconfigure(0, weight=1)
+        left.grid_rowconfigure(2, weight=1)
+
+        ctk.CTkLabel(left, text="Choose a game", font=(FONT, 22, "bold"), text_color=TEXT
+                     ).grid(row=0, column=0, sticky="w", padx=18, pady=(18, 10))
+
+        sf = ctk.CTkFrame(left, fg_color="transparent")
+        sf.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
+        self.var_search = ctk.StringVar()
+        self.search_entry = self._entry(sf, self.var_search, "Search games...   (Ctrl+F)")
+        self.search_entry.pack(fill="x")
+        self.search_entry.bind("<Return>", self._search_enter)
+        self.search_entry.bind("<Escape>", lambda _e: self.var_search.set(""))
+        self.clear_btn = ctk.CTkButton(sf, text="\u2715", width=26, height=26, corner_radius=13,
+                                       fg_color="transparent", hover_color=ITEM_HOVER, text_color=MUTED,
+                                       font=(FONT, 12), command=lambda: self.var_search.set(""))
+        self.var_search.trace_add("write", lambda *_: self._on_search())
+
+        self.list = ctk.CTkScrollableFrame(left, fg_color="transparent",
+                                           scrollbar_button_color=ITEM_HOVER,
+                                           scrollbar_button_hover_color=CHIP_HOVER)
+        self.list.grid(row=2, column=0, sticky="nsew", padx=(6, 2))
+
+        self.footer = ctk.CTkLabel(left, text="", font=(FONT, 12), text_color=MUTED, anchor="w")
+        self.footer.grid(row=3, column=0, sticky="w", padx=18, pady=(8, 0))
+        ctk.CTkLabel(left, text="Dimmed games have no Application ID yet.", font=(FONT, 11),
+                     text_color=DIM, anchor="w").grid(row=4, column=0, sticky="w", padx=18, pady=(0, 6))
+
+        btns = ctk.CTkFrame(left, fg_color="transparent")
+        btns.grid(row=5, column=0, sticky="ew", padx=14, pady=(0, 14))
+        btns.grid_columnconfigure((0, 1, 2), weight=1)
+        for i, (label, cmd) in enumerate((("+ Add game", self.add_game),
+                                          ("Refresh IDs", self._manual_refresh),
+                                          ("games.json", self.open_games_file))):
+            ctk.CTkButton(btns, text=label, height=34, corner_radius=8, font=(FONT, 12, "bold"),
+                          fg_color=ITEM_HOVER, hover_color=CHIP_HOVER, text_color=TEXT, command=cmd
+                          ).grid(row=0, column=i, sticky="ew", padx=3)
+
+    def _build_right(self):
+        right = ctk.CTkFrame(self, fg_color=PANEL, corner_radius=16)
+        right.grid(row=0, column=1, sticky="nsew", padx=(8, 16), pady=16)
+
+        head = ctk.CTkFrame(right, fg_color="transparent")
+        head.pack(fill="x", padx=22, pady=(18, 10))
+        ctk.CTkLabel(head, text="Preview", font=(FONT, 22, "bold"), text_color=TEXT).pack(side="left")
+        self.pill = ctk.CTkLabel(head, text="PREVIEW", font=(FONT, 10, "bold"), text_color=MUTED,
+                                 fg_color=ITEM_HOVER, corner_radius=11, width=78, height=22)
+        self.pill.pack(side="right")
+
+        # activity card (mimics Discord's profile card)
+        card = ctk.CTkFrame(right, fg_color=BG, corner_radius=14, border_width=1, border_color=CARD_BORDER)
+        card.pack(fill="x", padx=20, pady=(0, 6))
+        ctk.CTkLabel(card, text="PLAYING A GAME", font=(FONT, 11, "bold"), text_color=MUTED
+                     ).pack(anchor="w", padx=16, pady=(14, 10))
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(0, 16))
+        self.icon = ctk.CTkLabel(row, text="", width=84, height=84, corner_radius=14, fg_color="transparent",
+                                 font=(FONT, 34, "bold"), text_color="white")
+        self.icon.pack(side="left")
+        self.info = ctk.CTkFrame(row, fg_color="transparent")
+        self.info.pack(side="left", padx=16, fill="x", expand=True)
+        self.p_name = ctk.CTkLabel(self.info, text="", font=(FONT, 17, "bold"), text_color=TEXT,
+                                   anchor="w", justify="left", wraplength=380)
+        self.p_details = ctk.CTkLabel(self.info, text="", font=(FONT, 13), text_color=SUBTEXT,
+                                      anchor="w", justify="left", wraplength=380)
+        self.p_state = ctk.CTkLabel(self.info, text="", font=(FONT, 13), text_color=MUTED,
+                                    anchor="w", justify="left", wraplength=380)
+        self.p_time = ctk.CTkLabel(self.info, text="", font=(FONT, 13, "bold"), text_color=GREEN, anchor="w")
+
+        self.id_hint = ctk.CTkLabel(right, text="", font=(FONT, 12), anchor="w", justify="left",
+                                    wraplength=500)
+        self.id_hint.pack(fill="x", padx=24, pady=(2, 6))
+
+        s = self.settings
+        self.var_details = ctk.StringVar(value=s.get("details", ""))
+        self.var_state = ctk.StringVar(value=s.get("state", ""))
+        self.var_minutes = ctk.StringVar(value=str(s.get("minutes", "0")))
+        self.var_appid = ctk.StringVar(value=s.get("app_id", ""))
+        self.var_tray = ctk.BooleanVar(value=bool(s.get("tray", False)) and TRAY_OK)
+
+        # details + state side by side
+        two = ctk.CTkFrame(right, fg_color="transparent")
+        two.pack(fill="x", padx=20, pady=(4, 0))
+        two.grid_columnconfigure((0, 1), weight=1, uniform="cols")
+        for col, (label, var, ph) in enumerate((("DETAILS (OPTIONAL)", self.var_details, "e.g. Ranked match"),
+                                                ("STATE (OPTIONAL)", self.var_state, "e.g. In a lobby"))):
+            box = ctk.CTkFrame(two, fg_color="transparent")
+            box.grid(row=0, column=col, sticky="ew", padx=(0, 6) if col == 0 else (6, 0))
+            self._caption(box, label).pack(anchor="w", pady=(0, 4))
+            self._entry(box, var, ph).pack(fill="x")
+
+        # played for + quick chips
+        self._caption(right, "PLAYED FOR (MINUTES)").pack(anchor="w", padx=22, pady=(12, 4))
+        prow = ctk.CTkFrame(right, fg_color="transparent")
+        prow.pack(fill="x", padx=20)
+        self._entry(prow, self.var_minutes, "0", width=100).pack(side="left")
+        for label, mins in (("30m", 30), ("1h", 60), ("5h", 300), ("20h", 1200), ("100h", 6000), ("Reset", 0)):
+            ctk.CTkButton(prow, text=label, width=48, height=30, corner_radius=15, font=(FONT, 12, "bold"),
+                          fg_color=ITEM_HOVER, hover_color=CHIP_HOVER, text_color=TEXT,
+                          command=lambda m=mins: self.var_minutes.set(str(m))
+                          ).pack(side="left", padx=(8, 0))
+
+        # advanced (custom app id)
+        self.adv_btn = ctk.CTkButton(right, text="Advanced  \u25B8", width=110, height=28, anchor="w",
+                                     fg_color="transparent", hover_color=ITEM_HOVER, text_color=MUTED,
+                                     font=(FONT, 12, "bold"), command=self.toggle_adv)
+        self.adv_btn.pack(anchor="w", padx=14, pady=(10, 0))
+        self.adv_frame = ctk.CTkFrame(right, fg_color="transparent")
+        self._caption(self.adv_frame, "CUSTOM APPLICATION ID (OPTIONAL)").pack(anchor="w", pady=(2, 4))
+        self._entry(self.adv_frame, self.var_appid, "Paste your own Discord application ID").pack(fill="x")
+        ctk.CTkLabel(self.adv_frame, text="Overrides the game's ID. Discord then shows that application's name.",
+                     font=(FONT, 11), text_color=DIM, anchor="w").pack(anchor="w", pady=(4, 0))
+        if self.var_appid.get().strip():
+            self.toggle_adv()
+
+        for v in (self.var_details, self.var_state, self.var_minutes, self.var_appid):
+            v.trace_add("write", lambda *_: self._on_field_change())
+
+        # start / stop
+        self.btn = ctk.CTkButton(right, text="Start status", height=56, corner_radius=14,
+                                 font=(FONT, 17, "bold"), fg_color=GREEN, hover_color=GREEN_H,
+                                 text_color="white", command=self.toggle)
+        self.btn.pack(fill="x", padx=20, pady=(18, 10), side="top")
+
+        srow = ctk.CTkFrame(right, fg_color=BG, corner_radius=10)
+        srow.pack(fill="x", padx=20, pady=(0, 6))
+        self.status_dot = ctk.CTkLabel(srow, text="\u25CF", font=(FONT, 12), text_color=MUTED, width=20)
+        self.status_dot.pack(side="left", padx=(12, 0), pady=9)
+        self.status = ctk.CTkLabel(srow, text="Idle", font=(FONT, 12), text_color=MUTED, anchor="w",
+                                   justify="left", wraplength=470)
+        self.status.pack(side="left", fill="x", expand=True, padx=(4, 12), pady=9)
+
+        tray_cb = ctk.CTkCheckBox(right, text="Minimize to system tray", variable=self.var_tray,
+                                  fg_color=BLURPLE, hover_color=BLURPLE_H, font=(FONT, 12),
+                                  text_color=MUTED, command=self._schedule_save)
+        tray_cb.pack(anchor="w", padx=22, pady=(8, 14))
+        if not TRAY_OK:
+            tray_cb.configure(state="disabled", text="Minimize to system tray (needs pystray + Pillow)")
+
+    def toggle_adv(self):
+        self.adv_open = not self.adv_open
+        if self.adv_open:
+            self.adv_frame.pack(fill="x", padx=22, pady=(4, 0), after=self.adv_btn)
+            self.adv_btn.configure(text="Advanced  \u25BE")
+        else:
+            self.adv_frame.pack_forget()
+            self.adv_btn.configure(text="Advanced  \u25B8")
+
+    # -- search / list ------------------------------------------------------
+    def _on_search(self):
+        if self.var_search.get():
+            self.clear_btn.place(relx=1.0, x=-8, rely=0.5, anchor="e")
+            self.clear_btn.lift()
+        else:
+            self.clear_btn.place_forget()
+        self._debounce("search", 180, self.rebuild_list)
+
+    def _search_enter(self, _event=None):
+        self.rebuild_list()  # make sure the list matches what was typed
+        if self.shown:
+            self.select(self.shown[0])
+
     def rebuild_list(self):
         q = self.var_search.get().strip().lower()
         names = self.all_games()
@@ -412,34 +543,39 @@ class App(ctk.CTk):
             matches = starts + rest
         else:
             matches = names
-        shown = matches[:MAX_SHOWN]
+        self.shown = matches[:MAX_SHOWN]
 
         for b in self.buttons.values():
             b.destroy()
         self.buttons = {}
-        for n in shown:
+        for n in self.shown:
             sel = n == self.selected
+            kw = {}
+            icon = self.get_icon(n, 26)
+            if icon is not None:
+                kw = {"image": icon, "compound": "left"}
             b = ctk.CTkButton(
-                self.list, text=n, anchor="w", height=34, corner_radius=8, font=(FONT, 13),
+                self.list, text="  " + n, anchor="w", height=42, corner_radius=10, font=(FONT, 13),
                 fg_color=BLURPLE if sel else "transparent",
                 hover_color=BLURPLE_H if sel else ITEM_HOVER,
-                text_color=TEXT if self.resolve_id(n) else DIM,
-                command=lambda n=n: self.select(n))
-            b.pack(fill="x", pady=1, padx=2)
+                text_color="white" if sel else (TEXT if self.resolve_id(n) else DIM),
+                command=lambda n=n: self.select(n), **kw)
+            b.pack(fill="x", pady=1, padx=4)
             self.buttons[n] = b
         try:
             self.list._parent_canvas.yview_moveto(0)
         except Exception:
             pass
-        self.footer.configure(text=f"{len(names)} games - showing {len(shown)} (type to narrow)")
+        self.footer.configure(text=f"{len(names)} games - showing {len(self.shown)} (type to narrow)")
 
     def select(self, name):
         old = self.selected
         self.selected = name
         if old in self.buttons:
-            self.buttons[old].configure(fg_color="transparent", hover_color=ITEM_HOVER)
+            self.buttons[old].configure(fg_color="transparent", hover_color=ITEM_HOVER,
+                                        text_color=TEXT if self.resolve_id(old) else DIM)
         if name in self.buttons:
-            self.buttons[name].configure(fg_color=BLURPLE, hover_color=BLURPLE_H)
+            self.buttons[name].configure(fg_color=BLURPLE, hover_color=BLURPLE_H, text_color="white")
         self.update_preview()
         self._schedule_save()
         self._schedule_push()
@@ -460,8 +596,18 @@ class App(ctk.CTk):
         self.update_preview()
         self._schedule_save()
 
+    def open_games_file(self):
+        self._save_user_games()
+        try:
+            os.startfile(GAMES_FILE)  # Windows
+        except Exception:  # noqa: BLE001
+            self.set_status(f"games.json is here: {GAMES_FILE}", YELLOW)
+
     def _manual_refresh(self):
-        self.set_status("Downloading game IDs from Discord's public list...", YELLOW)
+        self.user_games = self._load_user_games()  # pick up edits made to games.json
+        self.rebuild_list()
+        self.update_preview()
+        self.set_status("Reloaded games.json. Downloading game IDs from Discord...", YELLOW)
         self.refresh_ids()
 
     # -- preview ------------------------------------------------------------
@@ -472,15 +618,42 @@ class App(ctk.CTk):
             return None
 
     def update_preview(self):
-        if self.selected:
-            self.p_name.configure(text=self.selected)
-            self.icon.configure(text=self.selected[0].upper(), fg_color=color_for(self.selected))
+        name = self.selected
+        # icon
+        if PIL_OK:
+            self.icon.configure(image=self.get_icon(name, 84), text="")
         else:
-            self.p_name.configure(text="No game selected")
-            self.icon.configure(text="?", fg_color=BLURPLE)
-        self.p_details.configure(text=self.var_details.get().strip())
-        self.p_state.configure(text=self.var_state.get().strip())
+            self.icon.configure(text=name[0].upper() if name else "?",
+                                fg_color=color_for(name) if name else BLURPLE)
+        # text lines (only shown when they have content)
+        details = self.var_details.get().strip()
+        state = self.var_state.get().strip()
+        self.p_name.configure(text=name or "No game selected",
+                              text_color=TEXT if name else DIM)
+        self.p_details.configure(text=details)
+        self.p_state.configure(text=state)
+        for w in (self.p_name, self.p_details, self.p_state, self.p_time):
+            w.pack_forget()
+        self.p_name.pack(anchor="w")
+        if details:
+            self.p_details.pack(anchor="w", pady=(2, 0))
+        if state:
+            self.p_state.pack(anchor="w", pady=(2, 0))
+        if name:
+            self.p_time.pack(anchor="w", pady=(4, 0))
         self._update_time()
+
+        # Application ID hint
+        if not name:
+            self.id_hint.configure(text="Pick a game on the left to get started.", text_color=DIM)
+        elif self.var_appid.get().strip():
+            self.id_hint.configure(text="\u2713  Using your custom Application ID.", text_color=GREEN)
+        elif self.resolve_id(name):
+            self.id_hint.configure(text="\u2713  Application ID found - ready to start.", text_color=GREEN)
+        else:
+            self.id_hint.configure(
+                text="\u26A0  No Application ID found for this game yet. Open Advanced and paste one, "
+                     "or add it with + Add game.", text_color=YELLOW)
 
     def _update_time(self):
         if self.running and self.start_ts:
@@ -500,13 +673,16 @@ class App(ctk.CTk):
 
     # -- status / start / stop ---------------------------------------------
     def set_status(self, text, color=MUTED):
-        self.status.configure(text=text, text_color=color)
+        self.status.configure(text=text, text_color=color if color != MUTED else MUTED)
+        self.status_dot.configure(text_color=color)
 
     def set_button(self):
         if self.running:
             self.btn.configure(text="Stop status", fg_color=RED, hover_color=RED_H)
+            self.pill.configure(text="\u25CF  LIVE", fg_color=GREEN, text_color="white")
         else:
             self.btn.configure(text="Start status", fg_color=GREEN, hover_color=GREEN_H)
+            self.pill.configure(text="PREVIEW", fg_color=ITEM_HOVER, text_color=MUTED)
 
     def build_payload(self, reset_timer):
         name = self.selected
@@ -515,7 +691,7 @@ class App(ctk.CTk):
         cid = self.var_appid.get().strip() or self.resolve_id(name)
         if not cid:
             return None, (f"No Discord Application ID known for \"{name}\". Paste one in "
-                          "Custom Application ID, or add it to games.json.")
+                          "Advanced > Custom Application ID, or add it to games.json.")
         if not cid.isdigit():
             return None, "Application IDs are numbers only (about 18 digits)."
         mins = self._minutes()
@@ -577,6 +753,7 @@ class App(ctk.CTk):
                     self.set_status(msg, RED)
                 elif kind == "ids_ready":
                     self.rebuild_list()
+                    self.update_preview()
                     if not self.running:
                         self.set_status(msg, MUTED)
                 elif kind == "ids_fail" and not self.running:
