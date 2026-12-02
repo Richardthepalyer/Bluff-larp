@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo_1024.png" alt="Bluff logo" width="180">
+</p>
+
 # Bluff
 
 **Show any game as your Discord "Playing a game" status.**
@@ -52,10 +56,10 @@ python app.py
 ### Build your own `.exe`
 
 ```bash
-python -m PyInstaller --noconfirm --onefile --windowed --name Bluff --collect-all customtkinter --hidden-import pystray._win32 app.py
+python -m PyInstaller --noconfirm --onefile --windowed --name Bluff --icon assets/icon.ico --add-data "assets;assets" --collect-all customtkinter --hidden-import pystray._win32 app.py
 ```
 
-Your exe will be at `dist/Bluff.exe`. Use `--onedir` instead of `--onefile` if you'd like fewer antivirus false positives (then ship the whole `dist/Bluff` folder).
+Your exe will be at `dist/Bluff.exe`, with the Bluff icon. (`--icon` sets the exe's icon and `--add-data` bundles the `assets` folder so the logo shows inside the app.) Use `--onedir` instead of `--onefile` if you'd like fewer antivirus false positives (then ship the whole `dist/Bluff` folder).
 
 ---
 
@@ -170,3 +174,7 @@ Single-file Python executables built with PyInstaller are often flagged by a few
 - [PyInstaller](https://pyinstaller.org/): packaging
 
 ---
+
+## License
+
+Add a license of your choice (for example [MIT](https://choosealicense.com/licenses/mit/)) by creating a `LICENSE` file in this repo.
