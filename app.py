@@ -50,6 +50,16 @@ CACHE_FILE = os.path.join(APP_DIR, "detectable_cache.json")
 LOGO_DIR = os.path.join(APP_DIR, "logos")
 DETECTABLE_URL = "https://discord.com/api/v10/applications/detectable"
 STARTUP_LAUNCH = "--startup" in sys.argv
+
+
+def resource_path(rel):
+    """Path to a bundled file, both when running from source and inside the PyInstaller exe."""
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, rel)
+
+
+ICON_ICO = resource_path(os.path.join("assets", "icon.ico"))
+ICON_PNG = resource_path(os.path.join("assets", "logo.png"))
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 # ---------------------------------------------------------------- themes ----
@@ -373,6 +383,7 @@ class App(ctk.CTk):
         self.geometry("1000x740")
         self.minsize(940, 700)
         self.configure(fg_color=BG)
+        self.after(250, self._set_window_icon)  # CustomTkinter sets its own icon first
 
         self.user_games = self._load_user_games()
         self.resolver = IdResolver()
@@ -545,8 +556,13 @@ class App(ctk.CTk):
         left.grid_columnconfigure(0, weight=1)
         left.grid_rowconfigure(2, weight=1)
 
-        ctk.CTkLabel(left, text="Choose a game", font=(FONT, 22, "bold"), text_color=TEXT
-                     ).grid(row=0, column=0, sticky="w", padx=18, pady=(18, 10))
+        title = ctk.CTkFrame(left, fg_color="transparent")
+        title.grid(row=0, column=0, sticky="w", padx=18, pady=(18, 10))
+        logo = self._logo_image(34)
+        if logo is not None:
+            ctk.CTkLabel(title, text="", image=logo).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(title, text="Choose a game", font=(FONT, 22, "bold"), text_color=TEXT
+                     ).pack(side="left")
 
         sf = ctk.CTkFrame(left, fg_color="transparent")
         sf.grid(row=1, column=0, sticky="ew", padx=14, pady=(0, 8))
@@ -719,6 +735,21 @@ class App(ctk.CTk):
         tray.pack(anchor="w", padx=6, pady=3)
         if not TRAY_OK:
             tray.configure(state="disabled", text="Minimize to system tray (needs pystray + Pillow)")
+
+    # -- branding -----------------------------------------------------------
+    def _set_window_icon(self):
+        try:
+            self.iconbitmap(ICON_ICO)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _logo_image(self, size):
+        if not PIL_OK or not os.path.exists(ICON_PNG):
+            return None
+        try:
+            return _ctk_image(Image.open(ICON_PNG).convert("RGBA"), size)
+        except Exception:  # noqa: BLE001
+            return None
 
     # -- theme --------------------------------------------------------------
     def on_theme(self, choice):
@@ -1084,6 +1115,10 @@ class App(ctk.CTk):
 
     # -- tray / closing -----------------------------------------------------
     def _tray_image(self):
+        try:
+            return Image.open(ICON_PNG).convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
+        except Exception:  # noqa: BLE001
+            pass
         img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle((2, 2, 62, 62), radius=16, fill=(88, 101, 242, 255))
