@@ -177,4 +177,4 @@ Single-file Python executables built with PyInstaller are often flagged by a few
 
 ## License
 
-Add a license of your choice (for example [MIT](https://choosealicense.com/licenses/mit/)) by creating a `LICENSE` file in this repo.
+The License for this app will be in  [LICENSE]([https://choosealicense.com/licenses/mit/](https://github.com/Richy1424/Bluff-larp/blob/main/LICENSE)))
