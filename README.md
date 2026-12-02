@@ -177,4 +177,4 @@ Single-file Python executables built with PyInstaller are often flagged by a few
  
 ## License
 
-The License for this app will be in  [LICENSE]([https://choosealicense.com/licenses/mit/](https://github.com/Richy1424/Bluff-larp/blob/main/LICENSE)
+The License for this app will be in  [LICENSE]([https://choosealicense.com/licenses/mit/](https://github.com/Richy1424/Bluff-larp/blob/main/LICENSE))
