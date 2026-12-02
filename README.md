@@ -170,7 +170,3 @@ Single-file Python executables built with PyInstaller are often flagged by a few
 - [PyInstaller](https://pyinstaller.org/): packaging
 
 ---
-
-## License
-
-Add a license of your choice (for example [MIT](https://choosealicense.com/licenses/mit/)) by creating a `LICENSE` file in this repo.
