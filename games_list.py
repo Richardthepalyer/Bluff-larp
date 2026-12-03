@@ -50,7 +50,7 @@ Friday Night Funkin'|Geometry Dash|Project Diva Mega Mix+|Hatsune Miku: Colorful
 Metro Exodus|Atomic Heart|Hell Is Us|Kingdom Come: Deliverance II|Mount & Blade: Warband|Wolfenstein II: The New Colossus|Prey|Hi-Fi Rush|Sifu|Returnal
 Ratchet & Clank: Rift Apart|Stray|Tunic|Outer Wilds|Pizza Tower|Neon White|Call of Duty: Black Ops III|Call of Duty: Black Ops Cold War|Call of Duty: Modern Warfare II|Call of Duty: WWII
 Call of Duty: Vanguard|Call of Duty: Black Ops II|Call of Duty 4: Modern Warfare|Medal of Honor: Above and Beyond|Wolfenstein: Youngblood|Realm Royale|Spellbreak|Crab Game|Pavlov VR|Gorilla Tag
-VRChat|Rec Room|BONELAB|Half-Life 2: Episode Two
+VRChat|Rec Room|BONELAB|Half-Life 2: Episode Two|Grand Theft Auto VI
 """
 
 
